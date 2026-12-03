@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+*.log
+*.o
+*.elf
+*.map
+/tmp/
+*.wav
