@@ -29,4 +29,4 @@ The first two commands write and read a WAV file; nothing is played or transmitt
 - Station addressing and identification are not part of the frame format yet.
 - No code in this repository keys a transmitter. Anyone transmitting over amateur radio must follow the rules for their licence.
 
-No licence has been chosen yet.
+Released under the MIT licence (see `LICENSE`).
