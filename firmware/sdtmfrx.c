@@ -5,8 +5,8 @@
  *
  * SDIO test, now WITH ONE WRITE FUNCTION (key W): stores a file sent by tools/sdiosend.py as RNG.BIN in the root of the FAT32 card.
  * SAFETY: refuses unless the volume label is SANDBOX, refuses if RNG.BIN exists, needs a free root slot and a contiguous free cluster run.
- * Order: data sectors (each read back and compared), both FAT copies, directory entry last. Runs at 24 MHz, 1-bit. Based on sdiotest.c:
- * test of the SDIO peripheral on the board's microSD slot (1-bit mode, polled, no DMA).
+ * Order: data sectors (each read back and compared), both FAT copies, directory entry last. Runs at 24 MHz, 4-bit bus when the card accepts ACMD6 (checked in sd_start), else 1-bit. Based on sdiotest.c:
+ * test of the SDIO peripheral on the board's microSD slot (4-bit mode with 1-bit fallback, polled, no DMA).
  * Pins: D0 PC8, D1 PC9, D2 PC10, D3 PC11, CK PC12, CMD PD2 (all AF12). Card commands used: CMD0/8/55/41/2/3/9/7/13 and CMD17/18/12 (read). NO write command exists here.
  * Keys (0x01 + letter): i = start card, print type/RCA/size; z = i + read sector 0; s = i + read speed test at several clocks; D = DFU.
  * NOTE: a card that was last used in SPI mode (sdread/sdwrite) stays in SPI mode until its power is cut: unplug USB once, then test.
@@ -62,7 +62,10 @@ static void pins_init(void)
 	gpio_set_af(GPIOD, GPIO_AF12, GPIO2);
 }
 
-static void setclk(uint32_t div) { CLKCR = B(8) | div; }          /* CLKEN, 1-bit bus, SDIO_CK = 48 MHz / (div + 2) */
+static int bus4;                                                   /* 1 = card and SDIO both on the 4-bit bus (WIDBUS = CLKCR bits 12:11) */
+static void setclk(uint32_t div) { CLKCR = B(8) | (bus4 ? B(11) : 0) | div; }   /* CLKEN, bus width, SDIO_CK = 48 MHz / (div + 2) */
+static uint32_t sum;
+static int read_blocks(uint32_t lba, uint32_t n, uint8_t *dst);
 
 #define NONE 0
 #define SHORT 1
@@ -97,7 +100,8 @@ static int sd_start(void)
 {
 	uint32_t r[4]; int e;
 	pins_init();
-	rca = 0;                                                        /* a reset card answers to RCA 0 only */
+	bus4 = 0;                                                       /* a reset card is on the 1-bit bus: the SDIO block must start there too */
+	rca = 0;                                                     /* a reset card answers to RCA 0 only */
 	RCC_APB2ENR |= B(11);                                          /* SDIOEN */
 	POWER = 3;
 	board_delay_ms(5);
@@ -124,8 +128,23 @@ static int sd_start(void)
 	csize_kib = (r[0] >> 30) == 1 ? ((((r[1] & 0x3F) << 16) | (r[2] >> 16)) + 1) * 512u : 0;
 	if (cmd(7, (uint32_t)rca << 16, SHORT, r)) { pr("CMD7 failed\r\n"); return -1; }
 	if (!sdhc && cmd(16, 512, SHORT, r)) { pr("CMD16 failed\r\n"); return -1; }
+	bus4 = 0;
+	/* 4-bit bus: ACMD6 (arg 2) tells the card, WIDBUS tells the SDIO block. Sector 0 is read both ways and compared; any doubt -> back to 1-bit. */
+	{
+		uint32_t s1, s4, rr[4];
+		sum = 0; int e1 = read_blocks(0, 1, 0); s1 = sum;
+		if (e1 == 0 && cmd(0x80 | 6, 2, SHORT, rr) == 0) {
+			bus4 = 1; setclk(118);
+			sum = 0; int e4 = read_blocks(0, 1, 0); s4 = sum;
+			if (e4 != 0 || s4 != s1) {
+				bus4 = 0; setclk(118);
+				cmd(0x80 | 6, 0, SHORT, rr);
+				pr("4-bit check FAILED (e=%d sum %08lx vs %08lx): staying on 1-bit\r\n", e4, (unsigned long)s4, (unsigned long)s1);
+			}
+		} else pr("4-bit not enabled (read or ACMD6 failed): staying on 1-bit\r\n");
+	}
 	ready = 1;
-	pr("Card up via SDIO: %s, RCA %04x, OCR %08lx, %s", v2 ? "SD v2+" : "SD v1", rca, (unsigned long)ocr, sdhc ? "block addressing" : "byte addressing");
+	pr("Card up via SDIO (%d-bit bus): %s, RCA %04x, OCR %08lx, %s", bus4 ? 4 : 1, v2 ? "SD v2+" : "SD v1", rca, (unsigned long)ocr, sdhc ? "block addressing" : "byte addressing");
 	if (csize_kib) pr(", capacity %lu MiB\r\n", (unsigned long)(csize_kib / 1024)); else pr(", capacity not decoded (CSD v1)\r\n");
 	return 0;
 }
@@ -140,7 +159,6 @@ static int wait_tran(void)
 }
 
 /* read n blocks starting at lba into dst (dst must hold n*512 bytes, or NULL to discard but sum); returns 0 ok */
-static uint32_t sum;
 static int read_blocks(uint32_t lba, uint32_t n, uint8_t *dst)
 {
 	uint32_t r, w, cnt = 0, t0;
@@ -345,7 +363,7 @@ static void do_file(void)
 		}
 	}
 	pr("OK: wrote %.11s (%lu bytes, crc %08lx)%s; every sector read back and compared.\r\n", (char *)hdr + 8, (unsigned long)len, (unsigned long)crc, old_c ? ", old copy freed" : "");
-	pr("SDIO at 24 MHz 1-bit: write %lu ms (%lu KB/s), read-back %lu ms (%lu KB/s), whole loop incl. USB %lu ms\r\n", (unsigned long)tw,
+	pr("SDIO at 24 MHz %d-bit: write %lu ms (%lu KB/s), read-back %lu ms (%lu KB/s), whole loop incl. USB %lu ms\r\n", bus4 ? 4 : 1, (unsigned long)tw,
 	   tw ? (unsigned long)(nsec / 2 * 1000 / tw) : 0ul, (unsigned long)tv, tv ? (unsigned long)(nsec / 2 * 1000 / tv) : 0ul, (unsigned long)total);
 }
 
@@ -601,6 +619,21 @@ static void do_tx(void)
 	pr("\r\nTXEND %lu samples%s, %lu ms\r\n", (unsigned long)sent, late ? " ABORTED (host not reading)" : "", (unsigned long)(board_millis() - t0));
 }
 
+/* Read-only RTC report (same text as src/rtcclock show(), so tools/rtc_sync.py get/check work). Never writes the RTC.
+ * Every TR read is followed by a DR read, or the date shadow stays frozen. */
+static void rtc_show(void)
+{
+	volatile uint32_t *tr = (volatile uint32_t *)0x40002800, *dr = (volatile uint32_t *)0x40002804, *isr = (volatile uint32_t *)0x4000280C;
+	uint32_t bdcr = *(volatile uint32_t *)0x40023870;
+	if (!((bdcr & 0x8000) && ((bdcr >> 8) & 3) == 1 && (bdcr & 2))) { pr("RTC: not running (LSE/RTC not enabled)\r\n"); return; }
+	uint32_t t = *tr, d = *dr, t2 = *tr, d2 = *dr;
+	if (t2 != t) { t = t2; d = d2; }
+	#define BC(x) ((unsigned)((((x) >> 4) & 0xF) * 10 + ((x) & 0xF)))
+	pr("[TR %08lx DR %08lx] RTC %04u-%02u-%02u %02u:%02u:%02u UTC%s\r\n", (unsigned long)t, (unsigned long)d, 2000 + BC(d >> 16 & 0xFF), BC(d >> 8 & 0x1F), BC(d & 0x3F),
+	   BC(t >> 16 & 0x3F), BC(t >> 8 & 0x7F), BC(t & 0x7F), (*isr & (1u << 4)) ? "" : "  (NOT SET since power-up)");
+	#undef BC
+}
+
 int main(void)
 {
 	board_k1_bootloader_check();
@@ -619,11 +652,12 @@ int main(void)
 		else if (c == 's') { pr("\r\n[s] read speed test (128 KiB from sector 0)\r\n"); if (!sd_start()) speed_test(); pr("=== done ===\r\n"); idle = 0; }
 		else if (c == 'T') { do_tx(); pr("=== done ===\r\n"); idle = 0; }
 		else if (c == 'R') { do_rx(); pr("=== done ===\r\n"); idle = 0; }
+		else if (c == 'g') { rtc_show(); idle = 0; }
 		else if (c == 'W') { do_file(); pr("=== done ===\r\n"); idle = 0; }
 		else if (c == 'D') { pr("rebooting into DFU...\r\n"); board_delay_ms(300); board_enter_dfu(); }
 		if (board_millis() - last >= 1000) {
 			last = board_millis(); led_toggle();
-			if (++idle % 5 == 0) pr("SDTMF rx/tx test ready. R receive, T transmit-to-host, i init, z sector 0, s speed test, W file write.\r\n");
+			if (++idle % 5 == 0) pr("SDTMF rx/tx test ready. R receive, T transmit-to-host, i init, z sector 0, s speed test, W file write, g RTC read.\r\n");
 		}
 	}
 }
