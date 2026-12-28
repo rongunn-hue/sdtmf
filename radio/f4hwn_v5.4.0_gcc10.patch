@@ -1,0 +1,49 @@
+diff --git a/App/driver/eeprom_compat.c b/App/driver/eeprom_compat.c
+index 59b5e87..56bfbcb 100644
+--- a/App/driver/eeprom_compat.c
++++ b/App/driver/eeprom_compat.c
+@@ -128,7 +128,7 @@ static void AddrTranslate(uint16_t EEPROM_Addr, uint16_t Size, uint32_t *PY25Q16
+     *Size_out = Size;
+     return;
+ 
+-HIT:
++HIT:;
+     const uint16_t Off = EEPROM_Addr - p->EEPROM_Addr;
+     const uint16_t Rem = p->Size - Off;
+     if (Size > Rem)
+diff --git a/App/ui/status.c b/App/ui/status.c
+index ca14687..0d8780b 100644
+--- a/App/ui/status.c
++++ b/App/ui/status.c
+@@ -276,7 +276,7 @@ void UI_DisplayStatus()
+             BatTxt = false;
+             break;
+ 
+-        case 1:    // voltage
++        case 1:;    // voltage
+             const uint16_t voltage = (gBatteryVoltageAverage <= 999) ? gBatteryVoltageAverage : 999; // limit to 9.99V
+             sprintf(str, "%u.%02u", voltage / 100, voltage % 100);
+             break;
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index eb6ad2e..461ca1a 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -96,7 +96,7 @@ target_link_options(${EXE_NAME} PRIVATE "-Wl,-Map=${EXE_NAME}.map")
+ set_target_properties(${EXE_NAME} PROPERTIES ADDITIONAL_CLEAN_FILES ${EXE_NAME}.map)
+ 
+ # Force linker to ignore RWX segment warning even if cache exists
+-target_link_options(${EXE_NAME} PRIVATE -Wl,--no-warn-rwx-segment)
++# (removed for older binutils) target_link_options(${EXE_NAME} PRIVATE -Wl,--no-warn-rwx-segment)
+ 
+ # -----------------------------------
+ #  Post build processing
+diff --git a/cmake/gcc-arm-none-eabi.cmake b/cmake/gcc-arm-none-eabi.cmake
+index 10971ef..b930ceb 100644
+--- a/cmake/gcc-arm-none-eabi.cmake
++++ b/cmake/gcc-arm-none-eabi.cmake
+@@ -43,4 +43,4 @@ set(TOOLCHAIN_LINK_LIBRARIES "m")
+ 
+ # Suppress harmless "RWX segment" warning
+ set(CMAKE_EXE_LINKER_FLAGS_INIT
+-    "--specs=nosys.specs -Wl,--gc-sections -Wl,--no-warn-rwx-segment")
++    "--specs=nosys.specs -Wl,--gc-sections")

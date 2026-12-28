@@ -4,7 +4,7 @@
 reference receiver (sdtmf05.py, independent of the ST code) and writes the decoded text. NO radio, NO PTT: the audio only goes to this file.
 usage: python3 -I sdtmfrec.py <out.wav> <out.txt> [CARDNAME.EXT=REV1.TXT] [baud=300] [fec=0] [pace_us=500]      (existing output files are never overwritten)"""
 import os, sys, time, wave, struct, termios, select, zlib
-sys.path.insert(0, '/mnt/ZYXEL/DLINK/dump/SDTMF/ref_modem')
+sys.path.insert(0, __import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)), '..', '..', 'python'))
 import numpy as np
 import sdtmf05 as S
 P = '/dev/serial/by-id/usb-DevEBox_F407_F407_USB_serial_0001-if00'

@@ -1,0 +1,13 @@
+--- a/App/driver/bk4829.c
++++ b/App/driver/bk4829.c
+@@ -906,7 +906,9 @@
+ {
+     const uint16_t Value = BK4819_ReadRegister(BK4819_REG_31);
+     BK4819_WriteRegister(BK4819_REG_31, Value & ~(1u << 1));
+-    BK4819_WriteRegister(BK4819_REG_2B, 0);
++    // Keep the two 300 Hz high-pass switches (bit 10 receive, bit 2 transmit) as the host set them over serial (CMD 0x0602).
++    // They are 0 (filters on) after power-up, so the radio behaves as before unless the host asks.
++    BK4819_WriteRegister(BK4819_REG_2B, BK4819_ReadRegister(BK4819_REG_2B) & ((1u << 10) | (1u << 2)));
+ }
+ 
+ void BK4819_EnableScramble(uint8_t Type)

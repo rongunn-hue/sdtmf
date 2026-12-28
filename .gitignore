@@ -6,3 +6,11 @@ __pycache__/
 *.map
 /tmp/
 *.wav
+build/
+*.bin
+*.raw
+config*.json
+contacts.json
+logs/
+received/
+eeprom_backups/
